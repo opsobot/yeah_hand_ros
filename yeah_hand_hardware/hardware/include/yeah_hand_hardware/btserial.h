@@ -71,37 +71,39 @@ public:
     return true;
   }
 
+  // Returns one complete line, if one has arrived. A partial line is kept for the next call:
+  // before, it was dropped, and the next telemetry lines were then read in the wrong order.
   bool readLine(std::string& line)
   {
-    line.clear();
-    char ch = 0;
-
+    char buf[256];
     while (true) {
-      ssize_t n = ::read(fd_, &ch, 1);
+      size_t nl = rx_.find('\n');
+      if (nl != std::string::npos) {
+        line = rx_.substr(0, nl);
+        rx_.erase(0, nl + 1);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        return true;
+      }
+      if (rx_.size() > 512) {
+        std::cerr << "readLine: line too long, discarding" << std::endl;
+        rx_.clear();
+      }
+      ssize_t n = ::read(fd_, buf, sizeof(buf));
       if (n < 0) {
         if (errno == EINTR) continue;
         std::cerr << "read failed: " << strerror(errno) << std::endl;
         return false;
       }
-      if (n == 0) {
-        return false;
-      }
-
-      if (ch == '\r') continue;
-
-      if (ch == '\n') {
-        if (!line.empty()) return true;
-        continue;
-      }
-
-      line.push_back(ch);
-
-      if (line.size() > 512) {
-        std::cerr << "readLine: line too long, discarding" << std::endl;
-        line.clear();
-        return false;
-      }
+      if (n == 0) return false;  // no more data for now
+      rx_.append(buf, static_cast<size_t>(n));
     }
+  }
+
+  // Drops everything received so far (old telemetry waiting in the port).
+  void flushInput() {
+    tcflush(fd_, TCIFLUSH);
+    rx_.clear();
   }
 
   bool isOpen() {
@@ -110,4 +112,5 @@ public:
 
 private:
   int fd_;
+  std::string rx_;  // bytes received but not yet returned as a line
 };

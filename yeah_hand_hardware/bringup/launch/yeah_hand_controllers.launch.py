@@ -52,6 +52,11 @@ def generate_launch_description():
                 description="Slowdown factor of the RRbot.",
             ),
             DeclareLaunchArgument(
+                "log_level",
+                default_value="info",
+                description="Log level of the hand driver only (debug: telemetry and commands every cycle).",
+            ),
+            DeclareLaunchArgument(
                 "robot_controller",
                 default_value="forward_position_controller",
                 description="Robot controller to start.",
@@ -64,6 +69,11 @@ def generate_launch_description():
                     PathSubstitution(FindPackageShare("yeah_hand_hardware"))
                     / "config"
                     / "yeah_hand_controllers.yaml"
+                ],
+                arguments=[
+                    "--ros-args",
+                    "--log-level",
+                    ["controller_manager.hardware_component.system.yeah_hand_system:=", LaunchConfiguration("log_level")],
                 ],
                 output="both",
             ),
