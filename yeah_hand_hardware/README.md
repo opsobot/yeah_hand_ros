@@ -25,7 +25,7 @@ At activation the driver sends `AUTH`; if the hand is not calibrated it also sen
 
 # Debug output
 
-By default the driver prints only hand messages and errors. To print the telemetry and
-the commands of every cycle (turn it off with false):
+By default the driver prints only hand messages and errors. To also print the telemetry
+and the commands of every cycle (debug level for the driver only):
 
-ros2 param set /yeah_hand_system debug true
+ros2 launch yeah_hand_hardware yeah_hand_controllers.launch.py log_level:=debug

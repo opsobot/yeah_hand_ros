@@ -87,7 +87,6 @@ private:
 
 private:
   BtSerial *bt_;
-  bool debug_ = false;  // parameter "debug": print telemetry and commands every cycle
 };
 
 }  // namespace yeah_hand

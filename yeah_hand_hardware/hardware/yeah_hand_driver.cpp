@@ -94,9 +94,6 @@ rcl_interfaces::msg::SetParametersResult YeahHandSystem::onSetParams(const std::
   result.successful = true;
 
   for (const auto & p: parameters){
-    if (p.get_name() == "debug"){
-      debug_ = p.as_bool();
-    }else
     if (p.get_name() == "index_servo_joint.load_limit"){
       pending_load_limit_[0] = static_cast<int>(p.as_int());
       load_limit_dirty_[0] = true;
@@ -143,9 +140,6 @@ hardware_interface::CallbackReturn YeahHandSystem::on_init(
   get_node()->declare_parameter("ring_little_servo_joint.load_limit", 200, load_limit_d);
   get_node()->declare_parameter("thumb_servo_joint.load_limit", 600, load_limit_d);
   get_node()->declare_parameter("thumb_rotation_servo_joint.load_limit", 200, load_limit_d);
-
-  // debug: print telemetry and commands every cycle (off by default)
-  debug_ = get_node()->declare_parameter("debug", false);
 
   cb_handle_ = get_node()->add_on_set_parameters_callback(std::bind(&YeahHandSystem::onSetParams, this, std::placeholders::_1));
 
@@ -285,12 +279,13 @@ bool YeahHandSystem::decodePacket(const std::string &line, const std::string &ex
   return true;
 }
 
-inline void logPacket(const std::string &comment, std::vector<int> data){
-  std::cout << comment << " ";
-  for (size_t i = 0; i < data.size();i++){
-    std::cout << data.at(i) << " ";
+inline std::string packetText(const std::string &comment, const std::vector<int> &data){
+  std::ostringstream ss;
+  ss << comment;
+  for (size_t i = 0; i < data.size(); i++){
+    ss << " " << data.at(i);
   }
-  std::cout << std::endl;
+  return ss.str();
 }
 
 inline void convertFactor(const std::vector<int> & factor, std::vector<double> & c_factor){
@@ -431,27 +426,27 @@ hardware_interface::return_type YeahHandSystem::read(
   std::string line;
   while (bt_->readLine(line)) {
     if (decodePacket(line, "ROSPOS ", factor)) {
-      if (debug_) logPacket("READ factor", factor);
+      RCLCPP_DEBUG(get_logger(), "%s", packetText("READ factor", factor).c_str());
       std::vector<double> c_factor;
       convertFactor(factor, c_factor);
       setFactorState(c_factor);
     } else if (decodePacket(line, "ROSLOAD ", load)) {
-      if (debug_) logPacket("READ load", load);
+      RCLCPP_DEBUG(get_logger(), "%s", packetText("READ load", load).c_str());
       std::vector<double> c_load;
       convertLoad(load, c_load);
       setLoadState(c_load);
     } else if (decodePacket(line, "ROSVOLT ", voltage)) {
-      if (debug_) logPacket("READ voltage", voltage);
+      RCLCPP_DEBUG(get_logger(), "%s", packetText("READ voltage", voltage).c_str());
       std::vector<double> c_voltage;
       convertVoltage(voltage, c_voltage);
       setVoltageState(c_voltage);
     } else if (decodePacket(line, "ROSTEMP ", temperature)) {
-      if (debug_) logPacket("READ temperature", temperature);
+      RCLCPP_DEBUG(get_logger(), "%s", packetText("READ temperature", temperature).c_str());
       std::vector<double> c_temperature;
       convertTemperature(temperature, c_temperature);
       setTemperatureState(c_temperature);
     } else if (decodePacket(line, "ROSAMPR ", amperage)) {
-      if (debug_) logPacket("READ amperage", amperage);
+      RCLCPP_DEBUG(get_logger(), "%s", packetText("READ amperage", amperage).c_str());
       std::vector<double> c_amperage;
       convertAmperage(amperage, c_amperage);
       setAmperageState(c_amperage);
@@ -461,7 +456,8 @@ hardware_interface::return_type YeahHandSystem::read(
   }
   auto t1 = std::chrono::steady_clock::now();
 
-  if (debug_) std::cout << "READ TIME : "<< (t1-t0)/1000 << std::endl;
+  RCLCPP_DEBUG(get_logger(), "READ TIME: %ld us",
+               static_cast<long>(std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()));
 
   return hardware_interface::return_type::OK;
 }
@@ -523,7 +519,7 @@ hardware_interface::return_type YeahHandSystem::write(
      << thumb_factor << " "
      << thumb_rot_factor << "\r\n";
 
-  if (debug_) std::cout << ss.str() << std::endl;
+  RCLCPP_DEBUG(get_logger(), "SEND %s", ss.str().substr(0, ss.str().size() - 2).c_str());  // without \r\n
 
   if (!bt_->writeString(ss.str())) {
     RCLCPP_ERROR(rclcpp::get_logger("YeahHandSystem"), "BT write failed");
