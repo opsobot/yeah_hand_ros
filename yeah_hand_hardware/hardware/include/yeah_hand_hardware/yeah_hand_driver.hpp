@@ -82,6 +82,8 @@ private:
 
 private:
   bool sendCmd(const std::string & cmd);
+  bool authenticate();
+  std::string waitReply(const std::vector<std::string> & prefixes, int timeout_ms);
 
 private:
   BtSerial *bt_;

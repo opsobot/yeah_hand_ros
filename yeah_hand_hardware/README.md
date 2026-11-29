@@ -11,3 +11,14 @@ sudo rfcomm bind 0 94:51:DC:2C:3E:72 1
 rfcomm -a
 ls -l /dev/rfcomm0
 sudo chmod 666 /dev/rfcomm0
+
+# Hand password (firmware v2.0)
+
+The hand refuses every command until the driver authenticates. The driver reads the
+password from the environment variable `YEAH_HAND_PASSWORD`:
+
+export YEAH_HAND_PASSWORD=<password of the hand>
+ros2 launch yeah_hand_hardware yeah_hand_controllers.launch.py
+
+At activation the driver sends `AUTH`; if the hand is not calibrated it also sends
+`CALIBRATE`, so the fingers move.

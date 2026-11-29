@@ -19,6 +19,8 @@
 #include "yeah_hand_hardware/yeah_hand_driver.hpp"
 
 #include <chrono>
+#include <cstdlib>
+#include <thread>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -37,6 +39,51 @@ bool YeahHandSystem::sendCmd(const std::string & cmd){
   if (!bt_->writeString(cmd)) {
     RCLCPP_ERROR(rclcpp::get_logger("YeahHandSystem"), "BT write failed");
     return false;
+  }
+  return true;
+}
+
+// Waits for a reply line starting with one of the prefixes (telemetry lines are skipped).
+// Returns the line, or "" on timeout.
+std::string YeahHandSystem::waitReply(const std::vector<std::string> & prefixes, int timeout_ms){
+  auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  std::string line;
+  while (std::chrono::steady_clock::now() < end) {
+    if (!bt_->readLine(line)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      continue;
+    }
+    if (line.rfind("ROS", 0) == 0) continue;  // telemetry
+    RCLCPP_INFO(get_logger(), "hand: %s", line.c_str());
+    for (const auto & p : prefixes) {
+      if (line.rfind(p, 0) == 0) return line;
+    }
+  }
+  return "";
+}
+
+// Firmware v2.0 refuses every command until the channel sends AUTH <password>.
+// The password comes from the environment variable YEAH_HAND_PASSWORD.
+// If the hand is not calibrated, CALIBRATE is sent (the fingers move).
+bool YeahHandSystem::authenticate(){
+  const char * pw = std::getenv("YEAH_HAND_PASSWORD");
+  if (pw == nullptr || *pw == '\0') {
+    RCLCPP_FATAL(get_logger(), "Set the hand password first: export YEAH_HAND_PASSWORD=...");
+    return false;
+  }
+  bt_->flushInput();
+  if (!sendCmd(std::string("AUTH ") + pw + "\r\n")) return false;
+  if (waitReply({"OK AUTH", "ERR"}, 3000) != "OK AUTH") {
+    RCLCPP_FATAL(get_logger(), "Hand authentication failed (wrong password?)");
+    return false;
+  }
+  if (!waitReply({"INFO NOT CALIBRATED"}, 500).empty()) {
+    RCLCPP_WARN(get_logger(), "Hand not calibrated: sending CALIBRATE, the fingers will move");
+    if (!sendCmd("CALIBRATE\r\n")) return false;
+    if (waitReply({"OK CALIBRATED", "ERR "}, 60000).rfind("OK CALIBRATED", 0) != 0) {
+      RCLCPP_FATAL(get_logger(), "Hand calibration failed");
+      return false;
+    }
   }
   return true;
 }
@@ -170,6 +217,10 @@ hardware_interface::CallbackReturn YeahHandSystem::on_configure(
 hardware_interface::CallbackReturn YeahHandSystem::on_activate(
   const rclcpp_lifecycle::State & /*previous_state*/)
 { 
+  if (!authenticate()) {
+    return hardware_interface::CallbackReturn::ERROR;
+  }
+
   for (const auto & [name, descr] : joint_command_interfaces_)
   {
     set_command(name, get_state(name));
@@ -370,41 +421,37 @@ hardware_interface::return_type YeahHandSystem::read(
   std::vector<int> amperage(info_.joints.size());
   std::vector<int> load(info_.joints.size());
 
-  std::string line = "";
-  if((bt_->readLine(line) && decodePacket(line, "ROSPOS ", factor))){
-//    std::cout<< "LINE:"<< line << std::endl;
-    logPacket("READ factor", factor);
-    std::vector<double> c_factor;
-    convertFactor(factor, c_factor);
-    setFactorState(c_factor);
-  }
-  if(bt_->readLine(line) && decodePacket(line, "ROSLOAD ", load)){
-//    std::cout<< "LINE:"<< line << std::endl;
-    logPacket("READ load", load);
-    std::vector<double> c_load;
-    convertLoad(load, c_load);
-    setLoadState(c_load);
-  }
-  if(bt_->readLine(line) && decodePacket(line, "ROSVOLT ", voltage)){
-//    std::cout<< "LINE:"<< line << std::endl;
-    logPacket("READ voltage", voltage);
-    std::vector<double> c_voltage;
-    convertVoltage(voltage, c_voltage);
-    setVoltageState(c_voltage);
-  }
-  if(bt_->readLine(line) && decodePacket(line, "ROSTEMP ", temperature)){
-//    std::cout<< "LINE:"<< line << std::endl;
-    logPacket("READ temperature", temperature);
-    std::vector<double> c_temperature;
-    convertTemperature(temperature, c_temperature);
-    setTemperatureState(c_temperature);
-  }
-  if(bt_->readLine(line) && decodePacket(line, "ROSAMPR ", amperage)){
-//    std::cout<< "LINE:"<< line << std::endl;
-    logPacket("READ amperage", amperage);
-    std::vector<double> c_amperage;
-    convertAmperage(amperage, c_amperage);
-    setAmperageState(c_amperage);
+  // Read every complete line received since the last cycle; the latest of each kind wins.
+  std::string line;
+  while (bt_->readLine(line)) {
+    if (decodePacket(line, "ROSPOS ", factor)) {
+      logPacket("READ factor", factor);
+      std::vector<double> c_factor;
+      convertFactor(factor, c_factor);
+      setFactorState(c_factor);
+    } else if (decodePacket(line, "ROSLOAD ", load)) {
+      logPacket("READ load", load);
+      std::vector<double> c_load;
+      convertLoad(load, c_load);
+      setLoadState(c_load);
+    } else if (decodePacket(line, "ROSVOLT ", voltage)) {
+      logPacket("READ voltage", voltage);
+      std::vector<double> c_voltage;
+      convertVoltage(voltage, c_voltage);
+      setVoltageState(c_voltage);
+    } else if (decodePacket(line, "ROSTEMP ", temperature)) {
+      logPacket("READ temperature", temperature);
+      std::vector<double> c_temperature;
+      convertTemperature(temperature, c_temperature);
+      setTemperatureState(c_temperature);
+    } else if (decodePacket(line, "ROSAMPR ", amperage)) {
+      logPacket("READ amperage", amperage);
+      std::vector<double> c_amperage;
+      convertAmperage(amperage, c_amperage);
+      setAmperageState(c_amperage);
+    } else {
+      RCLCPP_WARN(get_logger(), "hand: %s", line.c_str());  // e.g. WARN HOT, ERR HOT
+    }
   }
   auto t1 = std::chrono::steady_clock::now();
 
@@ -455,11 +502,11 @@ hardware_interface::return_type YeahHandSystem::write(
   const double thumb_rot   = get_command("thumb_rotation_servo_joint/position");
 
   // Convert to [0,100] factor
-  const int index_factor = static_cast<int>((index / 6.28) * 100);
-  const int middle_factor = static_cast<int>((middle / 6.28) * 100);
-  const int ring_little_factor = static_cast<int>((ring_little / 6.28) * 100);
-  const int thumb_factor = static_cast<int>((thumb / 6.28) * 100);
-  const int thumb_rot_factor = static_cast<int>((thumb_rot / 1.57) * 100);
+  const int index_factor = static_cast<int>(std::lround((index / 6.28) * 100));
+  const int middle_factor = static_cast<int>(std::lround((middle / 6.28) * 100));
+  const int ring_little_factor = static_cast<int>(std::lround((ring_little / 6.28) * 100));
+  const int thumb_factor = static_cast<int>(std::lround((thumb / 6.28) * 100));
+  const int thumb_rot_factor = static_cast<int>(std::lround((thumb_rot / 1.57) * 100));
 
   ss.str("");
   ss.clear();
