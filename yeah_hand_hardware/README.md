@@ -22,3 +22,10 @@ ros2 launch yeah_hand_hardware yeah_hand_controllers.launch.py
 
 At activation the driver sends `AUTH`; if the hand is not calibrated it also sends
 `CALIBRATE`, so the fingers move.
+
+# Debug output
+
+By default the driver prints only hand messages and errors. To print the telemetry and
+the commands of every cycle (turn it off with false):
+
+ros2 param set /yeah_hand_system debug true

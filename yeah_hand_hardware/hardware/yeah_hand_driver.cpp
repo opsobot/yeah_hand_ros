@@ -94,6 +94,9 @@ rcl_interfaces::msg::SetParametersResult YeahHandSystem::onSetParams(const std::
   result.successful = true;
 
   for (const auto & p: parameters){
+    if (p.get_name() == "debug"){
+      debug_ = p.as_bool();
+    }else
     if (p.get_name() == "index_servo_joint.load_limit"){
       pending_load_limit_[0] = static_cast<int>(p.as_int());
       load_limit_dirty_[0] = true;
@@ -140,6 +143,9 @@ hardware_interface::CallbackReturn YeahHandSystem::on_init(
   get_node()->declare_parameter("ring_little_servo_joint.load_limit", 200, load_limit_d);
   get_node()->declare_parameter("thumb_servo_joint.load_limit", 600, load_limit_d);
   get_node()->declare_parameter("thumb_rotation_servo_joint.load_limit", 200, load_limit_d);
+
+  // debug: print telemetry and commands every cycle (off by default)
+  debug_ = get_node()->declare_parameter("debug", false);
 
   cb_handle_ = get_node()->add_on_set_parameters_callback(std::bind(&YeahHandSystem::onSetParams, this, std::placeholders::_1));
 
@@ -425,27 +431,27 @@ hardware_interface::return_type YeahHandSystem::read(
   std::string line;
   while (bt_->readLine(line)) {
     if (decodePacket(line, "ROSPOS ", factor)) {
-      logPacket("READ factor", factor);
+      if (debug_) logPacket("READ factor", factor);
       std::vector<double> c_factor;
       convertFactor(factor, c_factor);
       setFactorState(c_factor);
     } else if (decodePacket(line, "ROSLOAD ", load)) {
-      logPacket("READ load", load);
+      if (debug_) logPacket("READ load", load);
       std::vector<double> c_load;
       convertLoad(load, c_load);
       setLoadState(c_load);
     } else if (decodePacket(line, "ROSVOLT ", voltage)) {
-      logPacket("READ voltage", voltage);
+      if (debug_) logPacket("READ voltage", voltage);
       std::vector<double> c_voltage;
       convertVoltage(voltage, c_voltage);
       setVoltageState(c_voltage);
     } else if (decodePacket(line, "ROSTEMP ", temperature)) {
-      logPacket("READ temperature", temperature);
+      if (debug_) logPacket("READ temperature", temperature);
       std::vector<double> c_temperature;
       convertTemperature(temperature, c_temperature);
       setTemperatureState(c_temperature);
     } else if (decodePacket(line, "ROSAMPR ", amperage)) {
-      logPacket("READ amperage", amperage);
+      if (debug_) logPacket("READ amperage", amperage);
       std::vector<double> c_amperage;
       convertAmperage(amperage, c_amperage);
       setAmperageState(c_amperage);
@@ -455,7 +461,7 @@ hardware_interface::return_type YeahHandSystem::read(
   }
   auto t1 = std::chrono::steady_clock::now();
 
-  std::cout << "READ TIME : "<< (t1-t0)/1000 << std::endl;
+  if (debug_) std::cout << "READ TIME : "<< (t1-t0)/1000 << std::endl;
 
   return hardware_interface::return_type::OK;
 }
@@ -517,7 +523,7 @@ hardware_interface::return_type YeahHandSystem::write(
      << thumb_factor << " "
      << thumb_rot_factor << "\r\n";
 
-  std::cout << ss.str() << std::endl;
+  if (debug_) std::cout << ss.str() << std::endl;
 
   if (!bt_->writeString(ss.str())) {
     RCLCPP_ERROR(rclcpp::get_logger("YeahHandSystem"), "BT write failed");
